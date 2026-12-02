@@ -1,15 +1,19 @@
 package com.turkiptvplayer2027.app
 
+import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -17,6 +21,7 @@ import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.OptIn
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -55,7 +60,7 @@ class MainActivity : AppCompatActivity() {
     private val seriesM3uUrl = "https://dearbulut.github.io/iptv/playlists/vod/series.m3u"
 
     private val defaultUserAgent =
-        "Mozilla/5.0 (Linux; Android 13; TV Box) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 14; SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
     private var player: ExoPlayer? = null
     private lateinit var rootContainer: LinearLayout
@@ -64,23 +69,32 @@ class MainActivity : AppCompatActivity() {
     private lateinit var leftPanel: LinearLayout
     private lateinit var categoryScroll: HorizontalScrollView
     private lateinit var categoryChipsContainer: LinearLayout
+    private lateinit var searchInput: EditText
     private lateinit var listView: ListView
     private lateinit var statusText: TextView
     private lateinit var timeshiftBadge: TextView
+    private lateinit var nowPlayingLabel: TextView
 
     private lateinit var btnLive: Button
     private lateinit var btnMovies: Button
     private lateinit var btnSeries: Button
+    private lateinit var btnFavorites: Button
+    private lateinit var btnRefreshAll: Button
 
     private var currentMainTab = ContentCategory.LIVE
     private var selectedLiveGroup = "TÜMÜ"
+    private var showOnlyFavorites = false
+    private var searchQuery = ""
     private var currentIndex = 0
     private var hasStartedInitialLiveStream = false
+    private var currentPlayingItem: MediaItemEntry? = null
 
     private val allLiveChannels = mutableListOf<MediaItemEntry>()
-    private val filteredLiveChannels = mutableListOf<MediaItemEntry>()
     private val movieItems = mutableListOf<MediaItemEntry>()
     private val seriesItems = mutableListOf<MediaItemEntry>()
+    private val displayedList = mutableListOf<MediaItemEntry>()
+    private val favoriteUrls = linkedSetOf<String>()
+    private val resumePositions = mutableMapOf<String, Long>()
 
     private val handler = Handler(Looper.getMainLooper())
     private val window = Timeline.Window()
@@ -89,55 +103,130 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        loadSavedPrefs()
+        bindViews()
+        applyResponsiveLayout(resources.configuration.orientation)
+        setupListeners()
+
+        switchMainTab(ContentCategory.LIVE)
+        listView.requestFocus()
+        refreshAllPlaylists()
+    }
+
+    private fun bindViews() {
         rootContainer = findViewById(R.id.root_container)
         playerContainer = findViewById(R.id.player_container)
         playerView = findViewById(R.id.player_view)
         leftPanel = findViewById(R.id.left_panel)
         categoryScroll = findViewById(R.id.category_scroll)
         categoryChipsContainer = findViewById(R.id.category_chips_container)
+        searchInput = findViewById(R.id.search_input)
         listView = findViewById(R.id.channel_list)
         statusText = findViewById(R.id.status_text)
         timeshiftBadge = findViewById(R.id.timeshift_badge)
+        nowPlayingLabel = findViewById(R.id.now_playing_label)
 
         btnLive = findViewById(R.id.btn_cat_live)
         btnMovies = findViewById(R.id.btn_cat_movies)
         btnSeries = findViewById(R.id.btn_cat_series)
+        btnFavorites = findViewById(R.id.btn_favorites)
+        btnRefreshAll = findViewById(R.id.btn_refresh_all)
+    }
 
-        applyResponsiveLayout(resources.configuration.orientation)
-
+    private fun setupListeners() {
         btnLive.setOnClickListener {
+            showOnlyFavorites = false
             switchMainTab(ContentCategory.LIVE)
-            if (allLiveChannels.isEmpty()) {
-                fetchM3uPlaylist(liveM3uUrl, ContentCategory.LIVE)
-            }
+            if (allLiveChannels.isEmpty()) fetchM3uPlaylist(liveM3uUrl, ContentCategory.LIVE)
         }
         btnMovies.setOnClickListener {
+            showOnlyFavorites = false
             switchMainTab(ContentCategory.MOVIES)
-            if (movieItems.isEmpty()) {
-                fetchM3uPlaylist(moviesM3uUrl, ContentCategory.MOVIES)
-            }
+            if (movieItems.isEmpty()) fetchM3uPlaylist(moviesM3uUrl, ContentCategory.MOVIES)
         }
         btnSeries.setOnClickListener {
+            showOnlyFavorites = false
             switchMainTab(ContentCategory.SERIES)
-            if (seriesItems.isEmpty()) {
-                fetchM3uPlaylist(seriesM3uUrl, ContentCategory.SERIES)
-            }
+            if (seriesItems.isEmpty()) fetchM3uPlaylist(seriesM3uUrl, ContentCategory.SERIES)
         }
+        btnFavorites.setOnClickListener {
+            showOnlyFavorites = !showOnlyFavorites
+            btnFavorites.setBackgroundColor(
+                if (showOnlyFavorites) Color.parseColor("#FFB300") else Color.parseColor("#252B3B")
+            )
+            rebuildDisplayedList()
+        }
+        btnRefreshAll.setOnClickListener {
+            refreshAllPlaylists()
+        }
+
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                searchQuery = s?.toString()?.trim() ?: ""
+                rebuildDisplayedList()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
 
         listView.setOnItemClickListener { _, _, position, _ ->
-            val list = getCurrentList()
-            if (position in list.indices) {
+            if (position in displayedList.indices) {
                 currentIndex = position
-                playMedia(list[position])
+                playMedia(displayedList[position])
             }
         }
 
-        switchMainTab(ContentCategory.LIVE)
-        listView.requestFocus()
+        listView.setOnItemLongClickListener { _, _, position, _ ->
+            if (position in displayedList.indices) {
+                toggleFavorite(displayedList[position])
+            }
+            true
+        }
+    }
 
+    private fun refreshAllPlaylists() {
         fetchM3uPlaylist(liveM3uUrl, ContentCategory.LIVE)
         fetchM3uPlaylist(moviesM3uUrl, ContentCategory.MOVIES)
         fetchM3uPlaylist(seriesM3uUrl, ContentCategory.SERIES)
+    }
+
+    private fun loadSavedPrefs() {
+        val prefs = getSharedPreferences("turk_iptv_2027_prefs", Context.MODE_PRIVATE)
+        prefs.getStringSet("favorites", emptySet())?.let {
+            favoriteUrls.clear()
+            favoriteUrls.addAll(it)
+        }
+        prefs.all.forEach { (k, v) ->
+            if (k.startsWith("pos_") && v is Long) {
+                resumePositions[k.removePrefix("pos_")] = v
+            }
+        }
+    }
+
+    private fun saveResumePosition(url: String, posMs: Long) {
+        if (posMs > 10_000L) {
+            resumePositions[url] = posMs
+            getSharedPreferences("turk_iptv_2027_prefs", Context.MODE_PRIVATE)
+                .edit().putLong("pos_$url", posMs).apply()
+        }
+    }
+
+    private fun toggleFavorite(item: MediaItemEntry) {
+        val added = if (favoriteUrls.contains(item.streamUrl)) {
+            favoriteUrls.remove(item.streamUrl)
+            false
+        } else {
+            favoriteUrls.add(item.streamUrl)
+            true
+        }
+        getSharedPreferences("turk_iptv_2027_prefs", Context.MODE_PRIVATE)
+            .edit().putStringSet("favorites", favoriteUrls.toSet()).apply()
+        Toast.makeText(
+            this,
+            if (added) "Favorilere eklendi: ${item.title}" else "Favorilerden çıkarıldı: ${item.title}",
+            Toast.LENGTH_SHORT
+        ).show()
+        rebuildDisplayedList()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -153,7 +242,7 @@ class MainActivity : AppCompatActivity() {
             rootContainer.addView(leftPanel)
             rootContainer.addView(playerContainer)
 
-            val panelWidth = (330 * resources.displayMetrics.density).toInt()
+            val panelWidth = (340 * resources.displayMetrics.density).toInt()
             leftPanel.layoutParams = LinearLayout.LayoutParams(
                 panelWidth,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -182,22 +271,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun getCurrentList(): List<MediaItemEntry> = when (currentMainTab) {
-        ContentCategory.LIVE -> filteredLiveChannels
-        ContentCategory.MOVIES -> movieItems
-        ContentCategory.SERIES -> seriesItems
-    }
-
     private fun switchMainTab(tab: ContentCategory) {
         currentMainTab = tab
         currentIndex = 0
 
-        btnLive.setBackgroundColor(if (tab == ContentCategory.LIVE) Color.parseColor("#D32F2F") else Color.parseColor("#262B38"))
-        btnMovies.setBackgroundColor(if (tab == ContentCategory.MOVIES) Color.parseColor("#D32F2F") else Color.parseColor("#262B38"))
-        btnSeries.setBackgroundColor(if (tab == ContentCategory.SERIES) Color.parseColor("#D32F2F") else Color.parseColor("#262B38"))
+        btnLive.setBackgroundColor(if (tab == ContentCategory.LIVE) Color.parseColor("#D32F2F") else Color.parseColor("#232836"))
+        btnMovies.setBackgroundColor(if (tab == ContentCategory.MOVIES) Color.parseColor("#D32F2F") else Color.parseColor("#232836"))
+        btnSeries.setBackgroundColor(if (tab == ContentCategory.SERIES) Color.parseColor("#D32F2F") else Color.parseColor("#232836"))
 
         categoryScroll.visibility = if (tab == ContentCategory.LIVE) View.VISIBLE else View.GONE
-        refreshListAdapter()
+        rebuildDisplayedList()
     }
 
     private fun buildLiveCategoryChips() {
@@ -216,10 +299,10 @@ class MainActivity : AppCompatActivity() {
                 isAllCaps = false
                 setTextColor(Color.WHITE)
                 isFocusable = true
-                setPadding(24, 6, 24, 6)
+                setPadding(22, 6, 22, 6)
                 setBackgroundColor(
                     if (groupName == selectedLiveGroup) Color.parseColor("#D32F2F")
-                    else Color.parseColor("#2C3344")
+                    else Color.parseColor("#2A3142")
                 )
                 val params = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -230,37 +313,48 @@ class MainActivity : AppCompatActivity() {
 
                 setOnClickListener {
                     selectedLiveGroup = groupName
-                    filterLiveChannelsByGroup()
                     buildLiveCategoryChips()
+                    rebuildDisplayedList()
                 }
             }
             categoryChipsContainer.addView(chip)
         }
     }
 
-    private fun filterLiveChannelsByGroup() {
-        filteredLiveChannels.clear()
-        if (selectedLiveGroup == "TÜMÜ") {
-            filteredLiveChannels.addAll(allLiveChannels)
-        } else {
-            filteredLiveChannels.addAll(allLiveChannels.filter { it.groupTitle.equals(selectedLiveGroup, ignoreCase = true) })
+    private fun rebuildDisplayedList() {
+        val baseList = when (currentMainTab) {
+            ContentCategory.LIVE -> {
+                if (selectedLiveGroup == "TÜMÜ") allLiveChannels
+                else allLiveChannels.filter { it.groupTitle.equals(selectedLiveGroup, ignoreCase = true) }
+            }
+            ContentCategory.MOVIES -> movieItems
+            ContentCategory.SERIES -> seriesItems
         }
+
+        val filtered = baseList.filter { item ->
+            val matchesFav = !showOnlyFavorites || favoriteUrls.contains(item.streamUrl)
+            val matchesQuery = searchQuery.isEmpty() ||
+                item.title.contains(searchQuery, ignoreCase = true) ||
+                item.groupTitle.contains(searchQuery, ignoreCase = true)
+            matchesFav && matchesQuery
+        }
+
+        displayedList.clear()
+        displayedList.addAll(filtered)
         currentIndex = 0
-        if (currentMainTab == ContentCategory.LIVE) {
-            refreshListAdapter()
-        }
+        refreshListAdapter()
     }
 
     private fun refreshListAdapter() {
-        val list = getCurrentList()
-        val displayRows = if (list.isEmpty()) {
-            listOf("Liste yükleniyor veya içerik bulunamadı...")
+        val displayRows = if (displayedList.isEmpty()) {
+            listOf("Liste yükleniyor veya eşleşen içerik bulunamadı...")
         } else {
-            list.map { item ->
+            displayedList.map { item ->
+                val star = if (favoriteUrls.contains(item.streamUrl)) "★ " else ""
                 if (item.isLive && selectedLiveGroup == "TÜMÜ") {
-                    "[${item.groupTitle}]  ${item.title}"
+                    "$star[${item.groupTitle}]  ${item.title}"
                 } else {
-                    item.title
+                    "$star${item.title}"
                 }
             }
         }
@@ -311,24 +405,24 @@ class MainActivity : AppCompatActivity() {
                                 allLiveChannels.clear()
                                 allLiveChannels.addAll(parsed)
                                 selectedLiveGroup = "TÜMÜ"
-                                filterLiveChannelsByGroup()
                                 buildLiveCategoryChips()
+                                if (currentMainTab == ContentCategory.LIVE) rebuildDisplayedList()
 
-                                if (filteredLiveChannels.isNotEmpty() && !hasStartedInitialLiveStream && player != null) {
+                                if (allLiveChannels.isNotEmpty() && !hasStartedInitialLiveStream && player != null) {
                                     hasStartedInitialLiveStream = true
                                     currentIndex = 0
-                                    playMedia(filteredLiveChannels[0])
+                                    playMedia(allLiveChannels[0])
                                 }
                             }
                             ContentCategory.MOVIES -> {
                                 movieItems.clear()
                                 movieItems.addAll(parsed)
-                                if (currentMainTab == ContentCategory.MOVIES) refreshListAdapter()
+                                if (currentMainTab == ContentCategory.MOVIES) rebuildDisplayedList()
                             }
                             ContentCategory.SERIES -> {
                                 seriesItems.clear()
                                 seriesItems.addAll(parsed)
-                                if (currentMainTab == ContentCategory.SERIES) refreshListAdapter()
+                                if (currentMainTab == ContentCategory.SERIES) rebuildDisplayedList()
                             }
                         }
 
@@ -473,9 +567,9 @@ class MainActivity : AppCompatActivity() {
                 }
             })
 
-            if (currentMainTab == ContentCategory.LIVE && filteredLiveChannels.isNotEmpty() && !hasStartedInitialLiveStream) {
+            if (currentMainTab == ContentCategory.LIVE && allLiveChannels.isNotEmpty() && !hasStartedInitialLiveStream) {
                 hasStartedInitialLiveStream = true
-                playMedia(filteredLiveChannels[0])
+                playMedia(allLiveChannels[0])
             }
         }
         startStatusUpdater()
@@ -483,6 +577,17 @@ class MainActivity : AppCompatActivity() {
 
     @OptIn(UnstableApi::class)
     private fun playMedia(item: MediaItemEntry) {
+        player?.let { currentExo ->
+            currentPlayingItem?.let { prev ->
+                if (!prev.isLive && currentExo.currentPosition > 0L) {
+                    saveResumePosition(prev.streamUrl, currentExo.currentPosition)
+                }
+            }
+        }
+
+        currentPlayingItem = item
+        nowPlayingLabel.text = item.title
+
         if (!item.userAgent.isNullOrBlank() || !item.referer.isNullOrBlank()) {
             initializePlayer(item.userAgent, item.referer)
         } else if (player == null) {
@@ -494,9 +599,28 @@ class MainActivity : AppCompatActivity() {
             mediaBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
         }
 
-        player?.setMediaItem(mediaBuilder.build())
-        player?.prepare()
-        player?.playWhenReady = true
+        val savedPos = if (!item.isLive) resumePositions[item.streamUrl] ?: 0L else 0L
+        if (savedPos > 10_000L) {
+            AlertDialog.Builder(this)
+                .setTitle("Kaldığınız Yerden Devam Et")
+                .setMessage("${item.title} içeriğinde kaldığınız yerden devam etmek ister misiniz?")
+                .setPositiveButton("Devam Et") { _, _ ->
+                    player?.setMediaItem(mediaBuilder.build())
+                    player?.seekTo(savedPos)
+                    player?.prepare()
+                    player?.playWhenReady = true
+                }
+                .setNegativeButton("Baştan") { _, _ ->
+                    player?.setMediaItem(mediaBuilder.build())
+                    player?.prepare()
+                    player?.playWhenReady = true
+                }
+                .show()
+        } else {
+            player?.setMediaItem(mediaBuilder.build())
+            player?.prepare()
+            player?.playWhenReady = true
+        }
         updateTimeshiftStatus()
     }
 
@@ -564,7 +688,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         val isMenuOpen = leftPanel.visibility == View.VISIBLE
-        val currentList = getCurrentList()
 
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
@@ -608,17 +731,17 @@ class MainActivity : AppCompatActivity() {
                 return true
             }
             KeyEvent.KEYCODE_CHANNEL_UP -> {
-                if (currentList.isNotEmpty()) {
-                    currentIndex = (currentIndex + 1) % currentList.size
-                    playMedia(currentList[currentIndex])
+                if (displayedList.isNotEmpty()) {
+                    currentIndex = (currentIndex + 1) % displayedList.size
+                    playMedia(displayedList[currentIndex])
                     listView.setSelection(currentIndex)
                 }
                 return true
             }
             KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                if (currentList.isNotEmpty()) {
-                    currentIndex = if (currentIndex - 1 < 0) currentList.size - 1 else currentIndex - 1
-                    playMedia(currentList[currentIndex])
+                if (displayedList.isNotEmpty()) {
+                    currentIndex = if (currentIndex - 1 < 0) displayedList.size - 1 else currentIndex - 1
+                    playMedia(displayedList[currentIndex])
                     listView.setSelection(currentIndex)
                 }
                 return true
@@ -644,6 +767,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        player?.let { currentExo ->
+            currentPlayingItem?.let { item ->
+                if (!item.isLive && currentExo.currentPosition > 0L) {
+                    saveResumePosition(item.streamUrl, currentExo.currentPosition)
+                }
+            }
+        }
         handler.removeCallbacksAndMessages(null)
         player?.release()
         player = null

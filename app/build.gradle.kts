@@ -12,7 +12,7 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = 2027
-        versionName = "2027.1.0"
+        versionName = "2027.2.0"
     }
 
     buildTypes {

@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0D0F14">
+    android:background="#0A0C12">
 
     <LinearLayout
         android:id="@+id/root_container"
@@ -11,6 +11,7 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
+        <!-- Video Oynatici Alani -->
         <FrameLayout
             android:id="@+id/player_container"
             android:layout_width="match_parent"
@@ -28,6 +29,7 @@
                 app:show_fastforward_button="true"
                 app:resize_mode="fit" />
 
+            <!-- Canli / Geri Sarma Durum Gostergesi -->
             <TextView
                 android:id="@+id/timeshift_badge"
                 android:layout_width="wrap_content"
@@ -41,22 +43,82 @@
                 android:textColor="#4CAF50"
                 android:textSize="13sp"
                 android:textStyle="bold" />
+
+            <!-- Tam Ekran / Oynatici Hizli Tuslari -->
+            <TextView
+                android:id="@+id/now_playing_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|start"
+                android:layout_margin="12dp"
+                android:background="#B3000000"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="5dp"
+                android:text="TÜRK IPTV PLAYER 2027"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:textStyle="bold" />
         </FrameLayout>
 
+        <!-- Hiremco Tarzi Ana Bolumler, Kategoriler, Arama ve Liste -->
         <LinearLayout
             android:id="@+id/left_panel"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
             android:orientation="vertical"
-            android:background="#151821">
+            android:background="#121620">
 
+            <!-- Ust Baslik ve Hizli Erisim (Favoriler / Gecmis / Yenile) -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
-                android:padding="6dp"
-                android:background="#10131A">
+                android:gravity="center_vertical"
+                android:paddingHorizontal="8dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="4dp"
+                android:background="#0D1017">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="TÜRK IPTV PLAYER 2027"
+                    android:textColor="#FF5252"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btn_favorites"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:text="★ Favori"
+                    android:textSize="11sp"
+                    android:textColor="#FFFFFF"
+                    android:backgroundTint="#252B3B"
+                    android:focusable="true" />
+
+                <Button
+                    android:id="@+id/btn_refresh_all"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="4dp"
+                    android:text="↻ Yenile"
+                    android:textSize="11sp"
+                    android:textColor="#FFFFFF"
+                    android:backgroundTint="#252B3B"
+                    android:focusable="true" />
+            </LinearLayout>
+
+            <!-- Ana Bolum Butonlari: Canli TV / Film / Dizi -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:paddingHorizontal="6dp"
+                android:paddingVertical="4dp"
+                android:background="#0E121A">
 
                 <Button
                     android:id="@+id/btn_cat_live"
@@ -80,7 +142,7 @@
                     android:textSize="12sp"
                     android:textStyle="bold"
                     android:textColor="#FFFFFF"
-                    android:backgroundTint="#262B38"
+                    android:backgroundTint="#232836"
                     android:focusable="true" />
 
                 <Button
@@ -93,15 +155,16 @@
                     android:textSize="12sp"
                     android:textStyle="bold"
                     android:textColor="#FFFFFF"
-                    android:backgroundTint="#262B38"
+                    android:backgroundTint="#232836"
                     android:focusable="true" />
             </LinearLayout>
 
+            <!-- Canli TV Alt Kategori Seridi (group-title) -->
             <HorizontalScrollView
                 android:id="@+id/category_scroll"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:background="#1B202C"
+                android:background="#181E2B"
                 android:paddingVertical="6dp"
                 android:paddingHorizontal="6dp"
                 android:scrollbars="none">
@@ -113,23 +176,42 @@
                     android:orientation="horizontal" />
             </HorizontalScrollView>
 
+            <!-- Akilli Arama Kutusu -->
+            <EditText
+                android:id="@+id/search_input"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginHorizontal="8dp"
+                android:layout_marginTop="6dp"
+                android:background="#1D2332"
+                android:hint="Kanal, film veya dizi ara..."
+                android:textColor="#FFFFFF"
+                android:textColorHint="#8A94A6"
+                android:textSize="13sp"
+                android:paddingHorizontal="12dp"
+                android:singleLine="true"
+                android:inputType="text"
+                android:focusable="true" />
+
             <TextView
                 android:id="@+id/status_text"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:paddingHorizontal="12dp"
-                android:paddingVertical="5dp"
+                android:paddingVertical="4dp"
                 android:text="Yükleniyor..."
                 android:textColor="#B0BEC5"
                 android:textSize="12sp"
                 android:visibility="gone" />
 
+            <!-- Icerik Listesi -->
             <ListView
                 android:id="@+id/channel_list"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_weight="1"
-                android:divider="#252A36"
+                android:layout_marginTop="4dp"
+                android:divider="#202634"
                 android:dividerHeight="1dp"
                 android:listSelector="@drawable/tv_focus_selector"
                 android:focusable="true" />
