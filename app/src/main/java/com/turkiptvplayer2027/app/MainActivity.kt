@@ -30,7 +30,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -86,7 +85,6 @@ class MainActivity : AppCompatActivity() {
     private var showOnlyFavorites = false
     private var searchQuery = ""
     private var currentIndex = 0
-    private var hasStartedInitialLiveStream = false
     private var currentPlayingItem: MediaItemEntry? = null
 
     private val allLiveChannels = mutableListOf<MediaItemEntry>()
@@ -101,16 +99,18 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
-
-        loadSavedPrefs()
-        bindViews()
-        applyResponsiveLayout(resources.configuration.orientation)
-        setupListeners()
-
-        switchMainTab(ContentCategory.LIVE)
-        listView.requestFocus()
-        refreshAllPlaylists()
+        try {
+            setContentView(R.layout.activity_main)
+            loadSavedPrefs()
+            bindViews()
+            applyResponsiveLayout(resources.configuration.orientation)
+            setupListeners()
+            switchMainTab(ContentCategory.LIVE)
+            listView.requestFocus()
+            refreshAllPlaylists()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Başlatma hatası: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun bindViews() {
@@ -202,17 +202,17 @@ class MainActivity : AppCompatActivity() {
                     resumePositions[k.removePrefix("pos_")] = v
                 }
             }
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {}
     }
 
     private fun saveResumePosition(url: String, posMs: Long) {
         if (posMs > 10_000L) {
             try {
                 val safeKey = "pos_" + url.hashCode().toString()
-                resumePositions[url] = posMs
+                resumePositions[safeKey] = posMs
                 getSharedPreferences("turk_iptv_2027_prefs", Context.MODE_PRIVATE)
                     .edit().putLong(safeKey, posMs).apply()
-            } catch (_: Exception) {}
+            } catch (_: Throwable) {}
         }
     }
 
@@ -227,7 +227,7 @@ class MainActivity : AppCompatActivity() {
         try {
             getSharedPreferences("turk_iptv_2027_prefs", Context.MODE_PRIVATE)
                 .edit().putStringSet("favorites", favoriteUrls.toSet()).apply()
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {}
         Toast.makeText(
             this,
             if (added) "Favorilere eklendi: ${item.title}" else "Favorilerden çıkarıldı: ${item.title}",
@@ -386,8 +386,10 @@ class MainActivity : AppCompatActivity() {
         val isLiveCategory = targetCategory == ContentCategory.LIVE
 
         runOnUiThread {
-            statusText.visibility = View.VISIBLE
-            statusText.text = "$label listesi güncelleniyor..."
+            if (!isFinishing && !isDestroyed) {
+                statusText.visibility = View.VISIBLE
+                statusText.text = "$label listesi güncelleniyor..."
+            }
         }
 
         Thread {
@@ -407,6 +409,7 @@ class MainActivity : AppCompatActivity() {
                     reader.close()
 
                     runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
                         when (targetCategory) {
                             ContentCategory.LIVE -> {
                                 allLiveChannels.clear()
@@ -428,17 +431,23 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         statusText.text = "$label: ${parsed.size} içerik yüklendi"
-                        handler.postDelayed({ statusText.visibility = View.GONE }, 3000L)
+                        handler.postDelayed({
+                            if (!isFinishing && !isDestroyed) statusText.visibility = View.GONE
+                        }, 3000L)
                     }
                 } else {
                     runOnUiThread {
-                        statusText.text = "$label listesi alınamadı (HTTP ${conn.responseCode})"
+                        if (!isFinishing && !isDestroyed) {
+                            statusText.text = "$label listesi alınamadı (HTTP ${conn.responseCode})"
+                        }
                     }
                 }
                 conn.disconnect()
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 runOnUiThread {
-                    statusText.text = "$label bağlantı hatası: ${e.localizedMessage ?: "Ağ hatası"}"
+                    if (!isFinishing && !isDestroyed) {
+                        statusText.text = "$label bağlantı hatası: ${e.localizedMessage ?: "Ağ hatası"}"
+                    }
                 }
             }
         }.start()
@@ -536,42 +545,44 @@ class MainActivity : AppCompatActivity() {
             .setReadTimeoutMs(20_000)
             .setDefaultRequestProperties(headers)
 
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(1500, 30_000, 1000, 2000)
-            .build()
-
         return ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
-            .setLoadControl(loadControl)
             .setSeekBackIncrementMs(60_000L)
             .setSeekForwardIncrementMs(60_000L)
             .build()
     }
 
     @OptIn(UnstableApi::class)
-    private fun initializePlayer(userAgent: String? = null, referer: String? = null) {
-        try {
-            player?.release()
-            player = buildExoPlayer(userAgent, referer).also { exoPlayer ->
-                playerView.player = exoPlayer
+    private fun ensurePlayerReady(userAgent: String? = null, referer: String? = null): ExoPlayer? {
+        if (isFinishing || isDestroyed) return null
+        return try {
+            if (player == null) {
+                player = buildExoPlayer(userAgent, referer).also { exoPlayer ->
+                    playerView.player = exoPlayer
+                    exoPlayer.addListener(object : Player.Listener {
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            updateTimeshiftStatus()
+                        }
 
-                exoPlayer.addListener(object : Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        updateTimeshiftStatus()
-                    }
-
-                    override fun onPlayerError(error: PlaybackException) {
-                        Toast.makeText(
-                            this@MainActivity,
-                            "Yayın açılamadı (${error.errorCodeName}), tekrar deneniyor...",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                })
+                        override fun onPlayerError(error: PlaybackException) {
+                            if (!isFinishing && !isDestroyed) {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Yayın açılamadı (${error.errorCodeName})",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    })
+                }
+                startStatusUpdater()
             }
-            startStatusUpdater()
-        } catch (e: Exception) {
-            Toast.makeText(this, "Oynatıcı başlatılamadı: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+            player
+        } catch (t: Throwable) {
+            if (!isFinishing && !isDestroyed) {
+                Toast.makeText(this, "Oynatıcı başlatılamadı: ${t.localizedMessage ?: "Bilinmeyen hata"}", Toast.LENGTH_LONG).show()
+            }
+            null
         }
     }
 
@@ -591,41 +602,44 @@ class MainActivity : AppCompatActivity() {
             nowPlayingLabel.text = item.title
 
             if (!item.userAgent.isNullOrBlank() || !item.referer.isNullOrBlank()) {
-                initializePlayer(item.userAgent, item.referer)
-            } else if (player == null) {
-                initializePlayer()
+                player?.release()
+                player = null
             }
+
+            val activePlayer = ensurePlayerReady(item.userAgent, item.referer) ?: return
 
             val mediaBuilder = MediaItem.Builder().setUri(item.streamUrl)
             if (item.streamUrl.contains(".m3u8", ignoreCase = true)) {
                 mediaBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
             }
 
-            val savedPos = if (!item.isLive) resumePositions[item.streamUrl] ?: 0L else 0L
+            val savedPos = if (!item.isLive) resumePositions["pos_" + item.streamUrl.hashCode().toString()] ?: 0L else 0L
             if (savedPos > 10_000L) {
                 AlertDialog.Builder(this)
                     .setTitle("Kaldığınız Yerden Devam Et")
                     .setMessage("${item.title} içeriğinde kaldığınız yerden devam etmek ister misiniz?")
                     .setPositiveButton("Devam Et") { _, _ ->
-                        player?.setMediaItem(mediaBuilder.build())
-                        player?.seekTo(savedPos)
-                        player?.prepare()
-                        player?.playWhenReady = true
+                        activePlayer.setMediaItem(mediaBuilder.build())
+                        activePlayer.seekTo(savedPos)
+                        activePlayer.prepare()
+                        activePlayer.playWhenReady = true
                     }
                     .setNegativeButton("Baştan") { _, _ ->
-                        player?.setMediaItem(mediaBuilder.build())
-                        player?.prepare()
-                        player?.playWhenReady = true
+                        activePlayer.setMediaItem(mediaBuilder.build())
+                        activePlayer.prepare()
+                        activePlayer.playWhenReady = true
                     }
                     .show()
             } else {
-                player?.setMediaItem(mediaBuilder.build())
-                player?.prepare()
-                player?.playWhenReady = true
+                activePlayer.setMediaItem(mediaBuilder.build())
+                activePlayer.prepare()
+                activePlayer.playWhenReady = true
             }
             updateTimeshiftStatus()
-        } catch (e: Exception) {
-            Toast.makeText(this, "Yayın oynatılamadı", Toast.LENGTH_SHORT).show()
+        } catch (t: Throwable) {
+            if (!isFinishing && !isDestroyed) {
+                Toast.makeText(this, "Oynatıcı başlatılamadı: ${t.localizedMessage ?: "Hata"}", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -767,7 +781,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        initializePlayer()
+        ensurePlayerReady()
     }
 
     override fun onStop() {
