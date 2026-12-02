@@ -1,5 +1,6 @@
 package com.turkiptvplayer2027.app
 
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
@@ -9,6 +10,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
@@ -16,10 +19,15 @@ import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -34,7 +42,10 @@ enum class ContentCategory {
 data class MediaItemEntry(
     val title: String,
     val streamUrl: String,
-    val isLive: Boolean
+    val groupTitle: String,
+    val isLive: Boolean,
+    val userAgent: String? = null,
+    val referer: String? = null
 )
 
 class MainActivity : AppCompatActivity() {
@@ -43,9 +54,16 @@ class MainActivity : AppCompatActivity() {
     private val moviesM3uUrl = "https://dearbulut.github.io/iptv/playlists/vod/movies.m3u"
     private val seriesM3uUrl = "https://dearbulut.github.io/iptv/playlists/vod/series.m3u"
 
+    private val defaultUserAgent =
+        "Mozilla/5.0 (Linux; Android 13; TV Box) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
     private var player: ExoPlayer? = null
+    private lateinit var rootContainer: LinearLayout
+    private lateinit var playerContainer: FrameLayout
     private lateinit var playerView: PlayerView
     private lateinit var leftPanel: LinearLayout
+    private lateinit var categoryScroll: HorizontalScrollView
+    private lateinit var categoryChipsContainer: LinearLayout
     private lateinit var listView: ListView
     private lateinit var statusText: TextView
     private lateinit var timeshiftBadge: TextView
@@ -54,11 +72,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnMovies: Button
     private lateinit var btnSeries: Button
 
-    private var currentCategory = ContentCategory.LIVE
+    private var currentMainTab = ContentCategory.LIVE
+    private var selectedLiveGroup = "TÜMÜ"
     private var currentIndex = 0
     private var hasStartedInitialLiveStream = false
 
-    private val liveChannels = mutableListOf<MediaItemEntry>()
+    private val allLiveChannels = mutableListOf<MediaItemEntry>()
+    private val filteredLiveChannels = mutableListOf<MediaItemEntry>()
     private val movieItems = mutableListOf<MediaItemEntry>()
     private val seriesItems = mutableListOf<MediaItemEntry>()
 
@@ -69,8 +89,12 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        rootContainer = findViewById(R.id.root_container)
+        playerContainer = findViewById(R.id.player_container)
         playerView = findViewById(R.id.player_view)
         leftPanel = findViewById(R.id.left_panel)
+        categoryScroll = findViewById(R.id.category_scroll)
+        categoryChipsContainer = findViewById(R.id.category_chips_container)
         listView = findViewById(R.id.channel_list)
         statusText = findViewById(R.id.status_text)
         timeshiftBadge = findViewById(R.id.timeshift_badge)
@@ -79,20 +103,22 @@ class MainActivity : AppCompatActivity() {
         btnMovies = findViewById(R.id.btn_cat_movies)
         btnSeries = findViewById(R.id.btn_cat_series)
 
+        applyResponsiveLayout(resources.configuration.orientation)
+
         btnLive.setOnClickListener {
-            switchCategory(ContentCategory.LIVE)
-            if (liveChannels.isEmpty()) {
+            switchMainTab(ContentCategory.LIVE)
+            if (allLiveChannels.isEmpty()) {
                 fetchM3uPlaylist(liveM3uUrl, ContentCategory.LIVE)
             }
         }
         btnMovies.setOnClickListener {
-            switchCategory(ContentCategory.MOVIES)
+            switchMainTab(ContentCategory.MOVIES)
             if (movieItems.isEmpty()) {
                 fetchM3uPlaylist(moviesM3uUrl, ContentCategory.MOVIES)
             }
         }
         btnSeries.setOnClickListener {
-            switchCategory(ContentCategory.SERIES)
+            switchMainTab(ContentCategory.SERIES)
             if (seriesItems.isEmpty()) {
                 fetchM3uPlaylist(seriesM3uUrl, ContentCategory.SERIES)
             }
@@ -106,7 +132,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        switchCategory(ContentCategory.LIVE, autoSelectFirst = false)
+        switchMainTab(ContentCategory.LIVE)
         listView.requestFocus()
 
         fetchM3uPlaylist(liveM3uUrl, ContentCategory.LIVE)
@@ -114,43 +140,136 @@ class MainActivity : AppCompatActivity() {
         fetchM3uPlaylist(seriesM3uUrl, ContentCategory.SERIES)
     }
 
-    private fun getCurrentList(): List<MediaItemEntry> = when (currentCategory) {
-        ContentCategory.LIVE -> liveChannels
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyResponsiveLayout(newConfig.orientation)
+    }
+
+    private fun applyResponsiveLayout(orientation: Int) {
+        val isLandscape = orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (isLandscape) {
+            rootContainer.orientation = LinearLayout.HORIZONTAL
+            rootContainer.removeAllViews()
+            rootContainer.addView(leftPanel)
+            rootContainer.addView(playerContainer)
+
+            val panelWidth = (330 * resources.displayMetrics.density).toInt()
+            leftPanel.layoutParams = LinearLayout.LayoutParams(
+                panelWidth,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            playerContainer.layoutParams = LinearLayout.LayoutParams(
+                0,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                1f
+            )
+        } else {
+            rootContainer.orientation = LinearLayout.VERTICAL
+            rootContainer.removeAllViews()
+            rootContainer.addView(playerContainer)
+            rootContainer.addView(leftPanel)
+
+            val playerHeight = (230 * resources.displayMetrics.density).toInt()
+            playerContainer.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                playerHeight
+            )
+            leftPanel.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+    }
+
+    private fun getCurrentList(): List<MediaItemEntry> = when (currentMainTab) {
+        ContentCategory.LIVE -> filteredLiveChannels
         ContentCategory.MOVIES -> movieItems
         ContentCategory.SERIES -> seriesItems
     }
 
-    private fun switchCategory(category: ContentCategory, autoSelectFirst: Boolean = false) {
-        currentCategory = category
+    private fun switchMainTab(tab: ContentCategory) {
+        currentMainTab = tab
         currentIndex = 0
 
-        btnLive.setBackgroundColor(if (category == ContentCategory.LIVE) Color.parseColor("#B71C1C") else Color.parseColor("#2C2C2C"))
-        btnMovies.setBackgroundColor(if (category == ContentCategory.MOVIES) Color.parseColor("#B71C1C") else Color.parseColor("#2C2C2C"))
-        btnSeries.setBackgroundColor(if (category == ContentCategory.SERIES) Color.parseColor("#B71C1C") else Color.parseColor("#2C2C2C"))
+        btnLive.setBackgroundColor(if (tab == ContentCategory.LIVE) Color.parseColor("#D32F2F") else Color.parseColor("#262B38"))
+        btnMovies.setBackgroundColor(if (tab == ContentCategory.MOVIES) Color.parseColor("#D32F2F") else Color.parseColor("#262B38"))
+        btnSeries.setBackgroundColor(if (tab == ContentCategory.SERIES) Color.parseColor("#D32F2F") else Color.parseColor("#262B38"))
 
+        categoryScroll.visibility = if (tab == ContentCategory.LIVE) View.VISIBLE else View.GONE
         refreshListAdapter()
+    }
 
-        if (autoSelectFirst) {
-            val list = getCurrentList()
-            if (list.isNotEmpty()) {
-                playMedia(list[0])
+    private fun buildLiveCategoryChips() {
+        categoryChipsContainer.removeAllViews()
+        val groups = linkedSetOf("TÜMÜ")
+        allLiveChannels.forEach { entry ->
+            if (entry.groupTitle.isNotBlank()) {
+                groups.add(entry.groupTitle)
             }
+        }
+
+        for (groupName in groups) {
+            val chip = Button(this).apply {
+                text = groupName
+                textSize = 11f
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                isFocusable = true
+                setPadding(24, 6, 24, 6)
+                setBackgroundColor(
+                    if (groupName == selectedLiveGroup) Color.parseColor("#D32F2F")
+                    else Color.parseColor("#2C3344")
+                )
+                val params = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    (36 * resources.displayMetrics.density).toInt()
+                )
+                params.marginEnd = 8
+                layoutParams = params
+
+                setOnClickListener {
+                    selectedLiveGroup = groupName
+                    filterLiveChannelsByGroup()
+                    buildLiveCategoryChips()
+                }
+            }
+            categoryChipsContainer.addView(chip)
+        }
+    }
+
+    private fun filterLiveChannelsByGroup() {
+        filteredLiveChannels.clear()
+        if (selectedLiveGroup == "TÜMÜ") {
+            filteredLiveChannels.addAll(allLiveChannels)
+        } else {
+            filteredLiveChannels.addAll(allLiveChannels.filter { it.groupTitle.equals(selectedLiveGroup, ignoreCase = true) })
+        }
+        currentIndex = 0
+        if (currentMainTab == ContentCategory.LIVE) {
+            refreshListAdapter()
         }
     }
 
     private fun refreshListAdapter() {
         val list = getCurrentList()
-        val titles = if (list.isEmpty()) {
-            listOf("Liste yükleniyor veya boş...")
+        val displayRows = if (list.isEmpty()) {
+            listOf("Liste yükleniyor veya içerik bulunamadı...")
         } else {
-            list.map { it.title }
+            list.map { item ->
+                if (item.isLive && selectedLiveGroup == "TÜMÜ") {
+                    "[${item.groupTitle}]  ${item.title}"
+                } else {
+                    item.title
+                }
+            }
         }
 
-        val adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, titles) {
+        val adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, displayRows) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val view = super.getView(position, convertView, parent) as TextView
                 view.setTextColor(Color.WHITE)
-                view.textSize = 16f
+                view.textSize = 15f
                 return view
             }
         }
@@ -172,13 +291,13 @@ class MainActivity : AppCompatActivity() {
 
         Thread {
             try {
-                val url = URL(m3uUrl)
-                val conn = (url.openConnection() as HttpURLConnection).apply {
+                val conn = (URL(m3uUrl).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = true
                     connectTimeout = 15_000
-                    readTimeout = 20_000
+                    readTimeout = 25_000
                     requestMethod = "GET"
-                    setRequestProperty("User-Agent", "TurkIPTVPlayer2027/1.0")
+                    setRequestProperty("User-Agent", defaultUserAgent)
+                    setRequestProperty("Accept", "*/*")
                 }
 
                 if (conn.responseCode == HttpURLConnection.HTTP_OK) {
@@ -189,96 +308,193 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         when (targetCategory) {
                             ContentCategory.LIVE -> {
-                                liveChannels.clear()
-                                liveChannels.addAll(parsed)
-                                if (parsed.isNotEmpty() && !hasStartedInitialLiveStream && player != null) {
+                                allLiveChannels.clear()
+                                allLiveChannels.addAll(parsed)
+                                selectedLiveGroup = "TÜMÜ"
+                                filterLiveChannelsByGroup()
+                                buildLiveCategoryChips()
+
+                                if (filteredLiveChannels.isNotEmpty() && !hasStartedInitialLiveStream && player != null) {
                                     hasStartedInitialLiveStream = true
                                     currentIndex = 0
-                                    playMedia(parsed[0])
+                                    playMedia(filteredLiveChannels[0])
                                 }
                             }
                             ContentCategory.MOVIES -> {
                                 movieItems.clear()
                                 movieItems.addAll(parsed)
+                                if (currentMainTab == ContentCategory.MOVIES) refreshListAdapter()
                             }
                             ContentCategory.SERIES -> {
                                 seriesItems.clear()
                                 seriesItems.addAll(parsed)
+                                if (currentMainTab == ContentCategory.SERIES) refreshListAdapter()
                             }
                         }
 
-                        if (currentCategory == targetCategory) {
-                            refreshListAdapter()
-                        }
                         statusText.text = "$label: ${parsed.size} içerik yüklendi"
                         handler.postDelayed({ statusText.visibility = View.GONE }, 3000L)
                     }
                 } else {
                     runOnUiThread {
-                        statusText.text = "$label listesi alınamadı (Kod: ${conn.responseCode})"
+                        statusText.text = "$label listesi alınamadı (HTTP ${conn.responseCode})"
                     }
                 }
                 conn.disconnect()
             } catch (e: Exception) {
                 runOnUiThread {
-                    statusText.text = "$label bağlantı hatası"
+                    statusText.text = "$label bağlantı hatası: ${e.localizedMessage ?: "Ağ hatası"}"
                 }
             }
         }.start()
     }
 
+    private fun extractGroupTitle(extinfLine: String): String {
+        val marker = "group-title=\""
+        val idx = extinfLine.indexOf(marker, ignoreCase = true)
+        if (idx == -1) return "Genel"
+        val start = idx + marker.length
+        val end = extinfLine.indexOf('"', start)
+        if (end <= start) return "Genel"
+        val value = extinfLine.substring(start, end).trim()
+        return if (value.isEmpty()) "Genel" else value
+    }
+
     private fun parseM3uLines(lines: List<String>, isLive: Boolean): List<MediaItemEntry> {
         val result = mutableListOf<MediaItemEntry>()
         var pendingTitle: String? = null
+        var pendingGroup = "Genel"
+        var pendingUserAgent: String? = null
+        var pendingReferer: String? = null
 
         for (rawLine in lines) {
             val line = rawLine.trim()
             if (line.isEmpty()) continue
 
-            if (line.startsWith("#EXTINF:", ignoreCase = true)) {
-                val commaIdx = line.lastIndexOf(',')
-                pendingTitle = if (commaIdx != -1 && commaIdx + 1 < line.length) {
-                    line.substring(commaIdx + 1).trim()
-                } else {
-                    "Bilinmeyen İçerik"
+            when {
+                line.startsWith("#EXTINF:", ignoreCase = true) -> {
+                    pendingGroup = extractGroupTitle(line)
+                    val commaIdx = line.lastIndexOf(',')
+                    pendingTitle = if (commaIdx != -1 && commaIdx + 1 < line.length) {
+                        line.substring(commaIdx + 1).trim()
+                    } else {
+                        "Kanal ${result.size + 1}"
+                    }
                 }
-            } else if (!line.startsWith("#")) {
-                val title = pendingTitle ?: "İçerik ${result.size + 1}"
-                result.add(MediaItemEntry(title = title, streamUrl = line, isLive = isLive))
-                pendingTitle = null
+                line.startsWith("#EXTVLCOPT:http-user-agent=", ignoreCase = true) -> {
+                    pendingUserAgent = line.substringAfter("=").trim()
+                }
+                line.startsWith("#EXTVLCOPT:http-referrer=", ignoreCase = true) -> {
+                    pendingReferer = line.substringAfter("=").trim()
+                }
+                !line.startsWith("#") -> {
+                    var cleanUrl = line
+                    var inlineUa = pendingUserAgent
+                    var inlineRef = pendingReferer
+
+                    if (line.contains("|")) {
+                        val parts = line.split("|", limit = 2)
+                        cleanUrl = parts[0].trim()
+                        val params = parts[1].split("&")
+                        for (p in params) {
+                            when {
+                                p.startsWith("User-Agent=", ignoreCase = true) ->
+                                    inlineUa = p.substringAfter("=").trim()
+                                p.startsWith("Referer=", ignoreCase = true) ->
+                                    inlineRef = p.substringAfter("=").trim()
+                            }
+                        }
+                    }
+
+                    val title = pendingTitle ?: "İçerik ${result.size + 1}"
+                    result.add(
+                        MediaItemEntry(
+                            title = title,
+                            streamUrl = cleanUrl,
+                            groupTitle = pendingGroup,
+                            isLive = isLive,
+                            userAgent = inlineUa,
+                            referer = inlineRef
+                        )
+                    )
+                    pendingTitle = null
+                    pendingGroup = "Genel"
+                    pendingUserAgent = null
+                    pendingReferer = null
+                }
             }
         }
         return result
     }
 
     @OptIn(UnstableApi::class)
-    private fun initializePlayer() {
-        player = ExoPlayer.Builder(this)
+    private fun buildExoPlayer(userAgent: String?, referer: String?): ExoPlayer {
+        val headers = mutableMapOf<String, String>()
+        if (!referer.isNullOrBlank()) {
+            headers["Referer"] = referer
+        }
+
+        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(userAgent ?: defaultUserAgent)
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
+            .setDefaultRequestProperties(headers)
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(1500, 30_000, 1000, 2000)
+            .build()
+
+        return ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
+            .setLoadControl(loadControl)
             .setSeekBackIncrementMs(60_000L)
             .setSeekForwardIncrementMs(60_000L)
             .build()
-            .also { exoPlayer ->
-                playerView.player = exoPlayer
+    }
 
-                exoPlayer.addListener(object : Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        updateTimeshiftStatus()
-                    }
-                })
+    @OptIn(UnstableApi::class)
+    private fun initializePlayer(userAgent: String? = null, referer: String? = null) {
+        player?.release()
+        player = buildExoPlayer(userAgent, referer).also { exoPlayer ->
+            playerView.player = exoPlayer
 
-                if (currentCategory == ContentCategory.LIVE && liveChannels.isNotEmpty()) {
-                    hasStartedInitialLiveStream = true
-                    playMedia(liveChannels[currentIndex.coerceIn(0, liveChannels.lastIndex)])
+            exoPlayer.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    updateTimeshiftStatus()
                 }
-            }
 
+                override fun onPlayerError(error: PlaybackException) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Yayın açılamadı (${error.errorCodeName}), tekrar deneniyor...",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            })
+
+            if (currentMainTab == ContentCategory.LIVE && filteredLiveChannels.isNotEmpty() && !hasStartedInitialLiveStream) {
+                hasStartedInitialLiveStream = true
+                playMedia(filteredLiveChannels[0])
+            }
+        }
         startStatusUpdater()
     }
 
     @OptIn(UnstableApi::class)
     private fun playMedia(item: MediaItemEntry) {
-        val mediaItem = MediaItem.fromUri(item.streamUrl)
-        player?.setMediaItem(mediaItem)
+        if (!item.userAgent.isNullOrBlank() || !item.referer.isNullOrBlank()) {
+            initializePlayer(item.userAgent, item.referer)
+        } else if (player == null) {
+            initializePlayer()
+        }
+
+        val mediaBuilder = MediaItem.Builder().setUri(item.streamUrl)
+        if (item.streamUrl.contains(".m3u8", ignoreCase = true)) {
+            mediaBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        }
+
+        player?.setMediaItem(mediaBuilder.build())
         player?.prepare()
         player?.playWhenReady = true
         updateTimeshiftStatus()
@@ -337,6 +553,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startStatusUpdater() {
+        handler.removeCallbacksAndMessages(null)
         handler.post(object : Runnable {
             override fun run() {
                 updateTimeshiftStatus()
@@ -351,11 +568,11 @@ class MainActivity : AppCompatActivity() {
 
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                if (isMenuOpen) {
+                if (isMenuOpen && listView.hasFocus()) {
                     leftPanel.visibility = View.GONE
                     playerView.requestFocus()
                     return true
-                } else {
+                } else if (!isMenuOpen) {
                     seekByOffset(60_000L)
                     return true
                 }
