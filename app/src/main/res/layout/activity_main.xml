@@ -85,9 +85,21 @@
                     android:textStyle="bold" />
 
                 <Button
+                    android:id="@+id/btn_add_m3u8"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:text="+ M3U8 Ekle"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:textColor="#FFFFFF"
+                    android:backgroundTint="#1E88E5"
+                    android:focusable="true" />
+
+                <Button
                     android:id="@+id/btn_favorites"
                     android:layout_width="wrap_content"
                     android:layout_height="34dp"
+                    android:layout_marginStart="4dp"
                     android:text="★ Favori"
                     android:textSize="11sp"
                     android:textColor="#FFFFFF"
