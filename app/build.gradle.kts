@@ -11,8 +11,8 @@ android {
         applicationId = "com.turkiptvplayer2027.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 2027
-        versionName = "2027.2.0"
+        versionCode = 2028
+        versionName = "2027.2.1"
     }
 
     buildTypes {

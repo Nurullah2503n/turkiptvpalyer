@@ -11,7 +11,6 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- Video Oynatici Alani -->
         <FrameLayout
             android:id="@+id/player_container"
             android:layout_width="match_parent"
@@ -29,7 +28,6 @@
                 app:show_fastforward_button="true"
                 app:resize_mode="fit" />
 
-            <!-- Canli / Geri Sarma Durum Gostergesi -->
             <TextView
                 android:id="@+id/timeshift_badge"
                 android:layout_width="wrap_content"
@@ -44,7 +42,6 @@
                 android:textSize="13sp"
                 android:textStyle="bold" />
 
-            <!-- Tam Ekran / Oynatici Hizli Tuslari -->
             <TextView
                 android:id="@+id/now_playing_label"
                 android:layout_width="wrap_content"
@@ -60,7 +57,6 @@
                 android:textStyle="bold" />
         </FrameLayout>
 
-        <!-- Hiremco Tarzi Ana Bolumler, Kategoriler, Arama ve Liste -->
         <LinearLayout
             android:id="@+id/left_panel"
             android:layout_width="match_parent"
@@ -69,7 +65,6 @@
             android:orientation="vertical"
             android:background="#121620">
 
-            <!-- Ust Baslik ve Hizli Erisim (Favoriler / Gecmis / Yenile) -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -111,7 +106,6 @@
                     android:focusable="true" />
             </LinearLayout>
 
-            <!-- Ana Bolum Butonlari: Canli TV / Film / Dizi -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -159,7 +153,6 @@
                     android:focusable="true" />
             </LinearLayout>
 
-            <!-- Canli TV Alt Kategori Seridi (group-title) -->
             <HorizontalScrollView
                 android:id="@+id/category_scroll"
                 android:layout_width="match_parent"
@@ -176,7 +169,6 @@
                     android:orientation="horizontal" />
             </HorizontalScrollView>
 
-            <!-- Akilli Arama Kutusu -->
             <EditText
                 android:id="@+id/search_input"
                 android:layout_width="match_parent"
@@ -204,7 +196,6 @@
                 android:textSize="12sp"
                 android:visibility="gone" />
 
-            <!-- Icerik Listesi -->
             <ListView
                 android:id="@+id/channel_list"
                 android:layout_width="match_parent"

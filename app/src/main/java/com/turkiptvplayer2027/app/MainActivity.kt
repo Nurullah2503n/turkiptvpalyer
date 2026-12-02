@@ -191,23 +191,28 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadSavedPrefs() {
-        val prefs = getSharedPreferences("turk_iptv_2027_prefs", Context.MODE_PRIVATE)
-        prefs.getStringSet("favorites", emptySet())?.let {
-            favoriteUrls.clear()
-            favoriteUrls.addAll(it)
-        }
-        prefs.all.forEach { (k, v) ->
-            if (k.startsWith("pos_") && v is Long) {
-                resumePositions[k.removePrefix("pos_")] = v
+        try {
+            val prefs = getSharedPreferences("turk_iptv_2027_prefs", Context.MODE_PRIVATE)
+            prefs.getStringSet("favorites", emptySet())?.let {
+                favoriteUrls.clear()
+                favoriteUrls.addAll(it)
             }
-        }
+            prefs.all.forEach { (k, v) ->
+                if (k.startsWith("pos_") && v is Long) {
+                    resumePositions[k.removePrefix("pos_")] = v
+                }
+            }
+        } catch (_: Exception) {}
     }
 
     private fun saveResumePosition(url: String, posMs: Long) {
         if (posMs > 10_000L) {
-            resumePositions[url] = posMs
-            getSharedPreferences("turk_iptv_2027_prefs", Context.MODE_PRIVATE)
-                .edit().putLong("pos_$url", posMs).apply()
+            try {
+                val safeKey = "pos_" + url.hashCode().toString()
+                resumePositions[url] = posMs
+                getSharedPreferences("turk_iptv_2027_prefs", Context.MODE_PRIVATE)
+                    .edit().putLong(safeKey, posMs).apply()
+            } catch (_: Exception) {}
         }
     }
 
@@ -219,8 +224,10 @@ class MainActivity : AppCompatActivity() {
             favoriteUrls.add(item.streamUrl)
             true
         }
-        getSharedPreferences("turk_iptv_2027_prefs", Context.MODE_PRIVATE)
-            .edit().putStringSet("favorites", favoriteUrls.toSet()).apply()
+        try {
+            getSharedPreferences("turk_iptv_2027_prefs", Context.MODE_PRIVATE)
+                .edit().putStringSet("favorites", favoriteUrls.toSet()).apply()
+        } catch (_: Exception) {}
         Toast.makeText(
             this,
             if (added) "Favorilere eklendi: ${item.title}" else "Favorilerden çıkarıldı: ${item.title}",
@@ -407,12 +414,6 @@ class MainActivity : AppCompatActivity() {
                                 selectedLiveGroup = "TÜMÜ"
                                 buildLiveCategoryChips()
                                 if (currentMainTab == ContentCategory.LIVE) rebuildDisplayedList()
-
-                                if (allLiveChannels.isNotEmpty() && !hasStartedInitialLiveStream && player != null) {
-                                    hasStartedInitialLiveStream = true
-                                    currentIndex = 0
-                                    playMedia(allLiveChannels[0])
-                                }
                             }
                             ContentCategory.MOVIES -> {
                                 movieItems.clear()
@@ -549,79 +550,83 @@ class MainActivity : AppCompatActivity() {
 
     @OptIn(UnstableApi::class)
     private fun initializePlayer(userAgent: String? = null, referer: String? = null) {
-        player?.release()
-        player = buildExoPlayer(userAgent, referer).also { exoPlayer ->
-            playerView.player = exoPlayer
+        try {
+            player?.release()
+            player = buildExoPlayer(userAgent, referer).also { exoPlayer ->
+                playerView.player = exoPlayer
 
-            exoPlayer.addListener(object : Player.Listener {
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    updateTimeshiftStatus()
-                }
+                exoPlayer.addListener(object : Player.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        updateTimeshiftStatus()
+                    }
 
-                override fun onPlayerError(error: PlaybackException) {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Yayın açılamadı (${error.errorCodeName}), tekrar deneniyor...",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            })
-
-            if (currentMainTab == ContentCategory.LIVE && allLiveChannels.isNotEmpty() && !hasStartedInitialLiveStream) {
-                hasStartedInitialLiveStream = true
-                playMedia(allLiveChannels[0])
+                    override fun onPlayerError(error: PlaybackException) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Yayın açılamadı (${error.errorCodeName}), tekrar deneniyor...",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                })
             }
+            startStatusUpdater()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Oynatıcı başlatılamadı: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
         }
-        startStatusUpdater()
     }
 
     @OptIn(UnstableApi::class)
     private fun playMedia(item: MediaItemEntry) {
-        player?.let { currentExo ->
-            currentPlayingItem?.let { prev ->
-                if (!prev.isLive && currentExo.currentPosition > 0L) {
-                    saveResumePosition(prev.streamUrl, currentExo.currentPosition)
+        if (isFinishing || isDestroyed) return
+        try {
+            player?.let { currentExo ->
+                currentPlayingItem?.let { prev ->
+                    if (!prev.isLive && currentExo.currentPosition > 0L) {
+                        saveResumePosition(prev.streamUrl, currentExo.currentPosition)
+                    }
                 }
             }
-        }
 
-        currentPlayingItem = item
-        nowPlayingLabel.text = item.title
+            currentPlayingItem = item
+            nowPlayingLabel.text = item.title
 
-        if (!item.userAgent.isNullOrBlank() || !item.referer.isNullOrBlank()) {
-            initializePlayer(item.userAgent, item.referer)
-        } else if (player == null) {
-            initializePlayer()
-        }
+            if (!item.userAgent.isNullOrBlank() || !item.referer.isNullOrBlank()) {
+                initializePlayer(item.userAgent, item.referer)
+            } else if (player == null) {
+                initializePlayer()
+            }
 
-        val mediaBuilder = MediaItem.Builder().setUri(item.streamUrl)
-        if (item.streamUrl.contains(".m3u8", ignoreCase = true)) {
-            mediaBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
-        }
+            val mediaBuilder = MediaItem.Builder().setUri(item.streamUrl)
+            if (item.streamUrl.contains(".m3u8", ignoreCase = true)) {
+                mediaBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            }
 
-        val savedPos = if (!item.isLive) resumePositions[item.streamUrl] ?: 0L else 0L
-        if (savedPos > 10_000L) {
-            AlertDialog.Builder(this)
-                .setTitle("Kaldığınız Yerden Devam Et")
-                .setMessage("${item.title} içeriğinde kaldığınız yerden devam etmek ister misiniz?")
-                .setPositiveButton("Devam Et") { _, _ ->
-                    player?.setMediaItem(mediaBuilder.build())
-                    player?.seekTo(savedPos)
-                    player?.prepare()
-                    player?.playWhenReady = true
-                }
-                .setNegativeButton("Baştan") { _, _ ->
-                    player?.setMediaItem(mediaBuilder.build())
-                    player?.prepare()
-                    player?.playWhenReady = true
-                }
-                .show()
-        } else {
-            player?.setMediaItem(mediaBuilder.build())
-            player?.prepare()
-            player?.playWhenReady = true
+            val savedPos = if (!item.isLive) resumePositions[item.streamUrl] ?: 0L else 0L
+            if (savedPos > 10_000L) {
+                AlertDialog.Builder(this)
+                    .setTitle("Kaldığınız Yerden Devam Et")
+                    .setMessage("${item.title} içeriğinde kaldığınız yerden devam etmek ister misiniz?")
+                    .setPositiveButton("Devam Et") { _, _ ->
+                        player?.setMediaItem(mediaBuilder.build())
+                        player?.seekTo(savedPos)
+                        player?.prepare()
+                        player?.playWhenReady = true
+                    }
+                    .setNegativeButton("Baştan") { _, _ ->
+                        player?.setMediaItem(mediaBuilder.build())
+                        player?.prepare()
+                        player?.playWhenReady = true
+                    }
+                    .show()
+            } else {
+                player?.setMediaItem(mediaBuilder.build())
+                player?.prepare()
+                player?.playWhenReady = true
+            }
+            updateTimeshiftStatus()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Yayın oynatılamadı", Toast.LENGTH_SHORT).show()
         }
-        updateTimeshiftStatus()
     }
 
     private fun seekByOffset(offsetMs: Long) {
